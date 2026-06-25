@@ -1,0 +1,23 @@
+[
+    {
+        "file": "Audio 1.wav",
+        "raw_default": "your brain's worse if you don't prioritize sleep if you eat crappy food. You know, I'm going back to these 11 major risk factors, but it's three things. Brain and V. So when I started 1991, I scanned everybody. I knew. I'm like so excited. And I scanned my mom.",
+        "raw_tuned": "You're brain's worse if you don't prioritize sleep if you eat crappy food. You know, I'm going back to these 11 major risk factors, but it's three things. Brain and V. So, when I started 1991, I scanned everybody. I knew. I'm like so excited. And I scanned my mom.",
+        "proc_default": "your brain's worth it. Don't prioritize.",
+        "proc_tuned": "You're a brain source of you. Don't prioritize it."
+    },
+    {
+        "file": "Audio 4.wav",
+        "raw_default": "So unimportant now by comparison to UFC don't you think? I think, well, Dana is working with the Kingdom of Saudi Arabia. They're going to be starting to smoke. And with Dana at the helm of it, I think boxing could return because the thing is, they want to make fights that other people maybe promoters don't.",
+        "raw_tuned": "So unimportant by comparison to UFC, don't you think? I think, well, Dana is working with the Kingdom of Saudi Arabia. They're going to start promoting boxing now. And with Dana at the helm of it, I think boxing could return, because the thing is, they want to make fights that other maybe promoters don't...",
+        "proc_default": "So, unimportant now by comparison to UFC don't you think?",
+        "proc_tuned": "So, unimportant now by comparison to UFC, don't you think?"
+    },
+    {
+        "file": "Audio 10.wav",
+        "raw_default": "When you throw a kick in your legs, snaps, and half, and you're an agony for a year, right? You have to get surgery, you have to get bolts and plates to keep your leg together, and then it takes forever for it to heal. It always amazed me how the kicker, I mean, you have those cases, but the kicker will do tremendous damage to somebody's leg, but they don't like doesn't seem to get...",
+        "raw_tuned": "When you throw a kick in your legs, snaps, and half, and you're an agony for a year, right? You have to get surgery, you have to get bolts and plates to keep your leg together, and then it takes forever for it to heal. It always amazed me how the kicker, I mean, you have those cases, but the kicker will do tremendous damage to somebody's leg, but they don't like doesn't seem to get...",
+        "proc_default": "We need to look at your legs and your legs and your legs and your legs.",
+        "proc_tuned": "Especially when you throw a kick in your legs that doesn't have, and you're in it."
+    }
+]
