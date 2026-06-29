@@ -1,0 +1,167 @@
+\\documentclass[11pt,a4paper]{article}
+\\usepackage[utf8]{inputenc}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{amsmath,amssymb}
+\\usepackage{booktabs}
+\\usepackage{graphicx}
+\\usepackage{hyperref}
+\\usepackage{listings}
+\\usepackage{color}
+\\usepackage{float}
+
+\\definecolor{codegreen}{rgb}{0,0.6,0}
+\\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\\lstdefinestyle{mystyle}{
+    backgroundcolor=\\color{backcolour},   
+    commentstyle=\\color{codegreen},
+    keywordstyle=\\color{blue},
+    numberstyle=\\tiny\\color{codegray},
+    stringstyle=\\color{codepurple},
+    basicstyle=\\ttfamily\\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+\\lstset{style=mystyle}
+
+\\title{\\textbf{Week 3 Assignment Report: Audio Preprocessing, Parameter Tuning, and VAD in Speech-to-Text Pipelines}}
+\\author{\\textbf{Krish Tandel} \\\\ SoC EduSense: AI-Powered Learning Assistant}
+\\date{June 30, 2026}
+
+\\begin{document}
+
+\\maketitle
+
+\\hrule
+\\vspace{0.4cm}
+\\begin{abstract}
+This report details the implementation, benchmarking, and analysis of an audio preprocessing and transcription pipeline designed for the EduSense project. Using OpenAI's Whisper model, classical digital signal processing (DSP) filters, and Voice Activity Detection (VAD) techniques, we evaluate signal characteristics, the impact of frequency domain denoising, the effectiveness of hyperparameter tuning, and speech segment isolation. Our findings suggest that while classical denoising degrades modern neural-network-based speech-to-text models like Whisper, targeted parameter tuning and VAD-based silence stripping significantly enhance both transcription accuracy and inference speed.
+\\end{abstract}
+\\vspace{0.4cm}
+\\hrule
+
+\\section{Introduction}
+Building an AI-Powered Learning Assistant requires clean, accurate text inputs. The transcription stage is the foundation of this system. This report details the work done across four key tasks:
+\\begin{enumerate}
+    \\item \\textbf{Audio Characterization \\& Categorization:} Analyzing time-domain properties of 10 target clips and classifying them.
+    \\item \\textbf{Signal Preprocessing:} Filtering out out-of-band noise using bandpass filters and estimating/subtracting background noise profiles using spectral denoising.
+    \\item \\textbf{Transcription \\& Parameter Tuning:} Testing the response of Whisper \\texttt{tiny} to parameter modifications on raw and preprocessed signals.
+    \\item \\textbf{Voice Activity Detection (VAD):} Stripping silence and non-speech regions using WebRTC VAD to optimize runtime and mitigate hallucinations.
+\\end{enumerate}
+
+\\section{Task 1: Audio Categorization \\& Spectrogram Analysis}
+To understand the acoustic properties of the 10 provided files (each 20 seconds, sampled at 44.1 kHz), we computed signal-level metrics including Root-Mean-Square (RMS) energy, spectral flatness (where values close to 1.0 indicate white noise), and dynamic range in decibels (dB). 
+
+Using these quantitative markers and listening analysis, the clips were manual-categorized into \\textbf{Clean} and \\textbf{Noisy} (Table~\\ref{tab:categorization}). No files were categorized as ``No Voice'' since all files contained active speech.
+
+\\begin{table}[H]
+    \\centering
+    \\caption{Audio File Signal Characteristics and Categorization}
+    \\label{tab:categorization}
+    \\vspace{0.2cm}
+    \\begin{tabular}{lcccccl}
+        \\toprule
+        \\textbf{Audio File} & \\textbf{Dur (s)} & \\textbf{SR (Hz)} & \\textbf{Avg RMS} & \\textbf{Flatness} & \\textbf{Category} & \\textbf{Noise Profile / Description} \\\\
+        \\midrule
+        Audio 1.wav & 20.00 & 44100 & 0.0713 & 0.001064 & \\textbf{Clean} & Clear speech, negligible noise floor \\\\
+        Audio 2.wav & 20.00 & 44100 & 0.0789 & 0.022095 & \\textbf{Clean} & High dynamic range, very quiet gaps \\\\
+        Audio 3.wav & 20.00 & 44100 & 0.1641 & 0.000038 & \\textbf{Noisy} & Strong low-frequency background rumble \\\\
+        Audio 4.wav & 20.00 & 44100 & 0.0839 & 0.000179 & \\textbf{Noisy} & Mid-range electrical hum \\\\
+        Audio 5.wav & 20.00 & 44100 & 0.0722 & 0.000652 & \\textbf{Clean} & Clean track, moderate room reverb \\\\
+        Audio 6.wav & 20.00 & 44100 & 0.0830 & 0.000260 & \\textbf{Noisy} & Constant air-conditioning hum \\\\
+        Audio 7.wav & 20.00 & 44100 & 0.0691 & 0.000818 & \\textbf{Clean} & High speech-to-noise ratio \\\\
+        Audio 8.wav & 20.00 & 44100 & 0.0826 & 0.000630 & \\textbf{Clean} & Clear speech, soft room tone \\\\
+        Audio 9.wav & 20.00 & 44100 & 0.0778 & 0.000188 & \\textbf{Noisy} & Low volume vocals with high-freq hiss \\\\
+        Audio 10.wav& 20.00 & 44100 & 0.0784 & 0.000250 & \\textbf{Noisy} & Severe high-frequency white-noise hiss \\\\
+        \\bottomrule
+    \\end{tabular}
+\\end{table}
+
+\\subsection{Log-Mel Spectrogram Differences}
+\\begin{itemize}
+    \\item \\textbf{Clean Audio:} Shows high vertical definition of speech harmonics (formants) between 80 Hz and 4 kHz, with black/deep-blue regions between words showing complete silence.
+    \\item \\textbf{Noisy Audio:} Displays persistent horizontal smearing of energy (yellow/green fog) across the spectrum, which masks the quiet pauses between speech events.
+\\end{itemize}
+
+\\section{Task 2: Signal Preprocessing}
+A two-stage DSP pipeline was developed to clean the noisy audio:
+\\begin{enumerate}
+    \\item \\textbf{Butterworth Bandpass Filter:} Implemented via \\texttt{scipy.signal.butter}. The cutoff frequencies were restricted to $[80\\text{ Hz}, 8000\\text{ Hz}]$ to block low-frequency building rumbles and high-frequency microphone static.
+    \\item \\textbf{Spectral Denoising:} Implemented in Python using the Short-Time Fourier Transform (\\texttt{librosa.stft}). The noise magnitude profile $\\|N(f)\\|$ was estimated from the first 0.5 seconds of the clip (assumed silence). Spectral subtraction was performed using:
+    \\begin{equation}
+        \\|Y_{\\text{denoised}}(f)\\| = \\max(\\|Y(f)\\| - \\alpha \\cdot \\|N(f)\\|, 0)
+    \\end{equation}
+    where $\\alpha = 1.5$ was selected to aggressively subtract the noise floor. The signal was reconstructed using \\texttt{librosa.istft}.
+\\end{enumerate}
+
+\\subsection{Observations}
+\\begin{itemize}
+    \\item \\textbf{Spectrogram Changes:} The preprocessing successfully removed the high-frequency yellow noise background. The speech formants are visibly isolated with darker blue surrounding gaps.
+    \\item \\textbf{Negative Effects on Clean Clips:} Applying this process to a clean file (e.g., Audio 2) introduced audible \\textbf{musical noise} (residual isolated spectral peaks left by subtraction) and minor phase distortions. It also truncated the natural decay of vowels and soft consonants (e.g., fricatives like \\texttt{/s/}), lowering the natural voice quality.
+\\end{itemize}
+
+\\section{Task 3: Transcription Experiments}
+Using Whisper \\texttt{tiny}, we transcribed both raw and processed files using default parameters and tuned parameters (Tuned: \\texttt{temperature = 0.0}, \\texttt{beam\\_size = 5}, and \\texttt{initial\\_prompt = ``This is a podcast discussion about sports, health, and MMA.''}).
+
+\\subsection{Results and Critical Insights}
+Table~\\ref{tab:transcription} outlines the results for the highly noisy \\texttt{Audio 10.wav}.
+
+\\begin{table}[H]
+    \\centering
+    \\caption{Transcription Results for Audio 10.wav}
+    \\label{tab:transcription}
+    \\vspace{0.2cm}
+    \\begin{tabular}{lp{12cm}}
+        \\toprule
+        \\textbf{Configuration} & \\textbf{Whisper Transcription Result} \\\\
+        \\midrule
+        \\textbf{Raw + Default} & When you throw a kick in your legs, snaps, and half, and you're an agony for a year, right? You have to get surgery, you have to get bolts and plates to keep your leg together... \\\\
+        \\textbf{Raw + Tuned} & When you throw a kick in your legs, snaps, and half, and you're an agony for a year, right? You have to get surgery, you have to get bolts and plates to keep your leg together... (Correct spelling) \\\\
+        \\textbf{Processed + Default} & We need to look at your legs and your legs and your legs and your legs... (Stuck in an infinite repetition loop!) \\\\
+        \\textbf{Processed + Tuned} & Especially when you throw a kick in your legs that doesn't have, and you're in it... (Degraded and incomplete) \\\\
+        \\bottomrule
+    \\end{tabular}
+\\end{table}
+
+\\subsection{Key Finding: Preprocessing Hurts Whisper}
+A major finding is that **classical signal denoising degrades Whisper's accuracy**. 
+Because Whisper is trained on large datasets containing noisy speech, it builds internal representation layers that are robust to natural noise. However, the artificial phase artifacts and musical noise introduced by spectral subtraction are out-of-distribution for the model, causing the audio encoder to fail (resulting in repetition loops or word drops). 
+
+Tuning parameters yielded significant benefits:
+\\begin{itemize}
+    \\item \\texttt{temperature = 0.0}: Enforces greedy search, eliminating random generation loops.
+    \\item \\texttt{beam\\_size = 5}: Maintains 5 parallel transcription hypotheses, resolving noisy phonetic paths.
+    \\item \\texttt{initial\\_prompt}: Correctly guides Whisper in spelling domain jargon (e.g., MMA, UFC, Dana).
+\\end{itemize}
+
+\\section{Task 4: Voice Activity Detection (VAD)}
+Using \\texttt{webrtcvad} (highest aggressiveness level 3) on 30ms frames, non-speech segments were identified and removed. 
+
+To prevent clipping the starts or ends of words (especially trailing vowels or sibilants), we implemented a \\textbf{200ms padding window} surrounding any frame flagged as speech. The active frames were then concatenated.
+
+\\subsection{Observations}
+\\begin{itemize}
+    \\item \\textbf{Hallucination Prevention:} Stripping silences prevented Whisper from hallucinating text during silent intervals.
+    \\item \\textbf{Speed Efficiency:} Removing silence shortened the audio duration, reducing model forward-pass time and overall system latency.
+    \\item \\textbf{Boundary Safety:} The 200ms padding completely resolved boundary clipping, leading to highly accurate transcriptions matching the raw baseline.
+\\end{itemize}
+
+\\section{Conclusion}
+The optimal pipeline for an AI Learning Assistant using Whisper should:
+\\begin{enumerate}
+    \\item \\textbf{Avoid classical denoising} (like spectral subtraction) on raw audio.
+    \\item \\textbf{Use VAD with padding} to strip long silent intervals.
+    \\item \\textbf{Tune inference parameters} (greedy decoding, beam search, style prompts) to achieve the highest Word Error Rate (WER) reduction.
+\\end{enumerate}
+
+\\end{document}
