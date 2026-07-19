@@ -1,0 +1,213 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{color}
+\usepackage{float}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{blue},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+\lstset{style=mystyle}
+
+\title{\textbf{Week 4 Assignment Report: Abstractive Text Summarisation using Pegasus}}
+\author{\textbf{Krish Tandel} \\ SoC EduSense: AI-Powered Learning Assistant}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\hrule
+\vspace{0.4cm}
+\begin{abstract}
+This report documents the implementation and evaluation of abstractive text summarisation using the \textbf{Pegasus} transformer model. Specifically designed with a Gap Sentence Generation (GSG) objective, Pegasus excels at abstractive tasks. We benchmark its default performance on three news articles using the \texttt{google/pegasus-xsum} checkpoint, explore how beam search and length penalty parameters govern decoding, evaluate generation quality using ROUGE overlap metrics against human reference summaries, and compare abstractive summarisation with LexRank extractive baselines. Finally, we contrast \texttt{pegasus-xsum} with \texttt{pegasus-pubmed} on scientific abstract text to demonstrate domain-specific customization.
+\end{abstract}
+\vspace{0.4cm}
+\hrule
+
+\section{Introduction}
+Text summarisation is a critical phase in building the SoC EduSense learning assistant, condensing lectures and transcripts into concise, readable summaries. Abstractive summarisation paraphases and synthesizes content, generating words and structures not present in the original source, unlike extractive methods which copy key sentences verbatim. 
+In this report, we evaluate the Google-developed Pegasus model, investigate its hyperparameter space, and study its performance and limits (such as pre-training biases and semantic hallucination) across different text domains.
+
+\section{Part A: Setup \& Basic Summarisation}
+Using the Hugging Face library, we loaded the \texttt{google/pegasus-xsum} model to summarise three distinct news articles (each over 200 words). The results, along with input and output word counts, are detailed in Table~\ref{tab:basic_summarisation}.
+
+\begin{table}[H]
+    \centering
+    \caption{Pegasus-XSum Basic Summarisation Results}
+    \label{tab:basic_summarisation}
+    \vspace{0.2cm}
+    \begin{tabular}{lp{2cm}p{9cm}c}
+        \toprule
+        \textbf{Article Topic} & \textbf{Orig. Words} & \textbf{Generated Pegasus Summary} & \textbf{Sum. Words} \\
+        \midrule
+        \textbf{AI Agents} & 194 & In our series of letters from African journalists, film-maker, and columnist Ahmed Rashid looks at the future of work. & 19 \\
+        \textbf{Artemis Program} & 202 & As the United States prepares to send its first humans to the Moon in the 2030s, we take a look back at some of the key facts and figures behind the project. & 32 \\
+        \textbf{Solar Grid} & 197 & Solar energy is the fastest growing source of electricity in the world. & 12 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Observations \& Pre-training Hallucination}
+\begin{itemize}
+    \item \textbf{Article 1 (AI Agents):} The summary exhibits a significant **hallucination**. The model prepended \textit{``In our series of letters from African journalists, film-maker, and columnist Ahmed Rashid...''}, which has no relation to the input text. Because the \texttt{pegasus-xsum} checkpoint is pre-trained on BBC news articles, the model has learned a strong bias toward BBC's boilerplate article structures, causing it to output this template when presented with a text that matches a certain stylistic style.
+    \item \textbf{Articles 2 \& 3:} The model generated highly coherent, grammatically sound summaries that capture the main topic effectively.
+\end{itemize}
+
+\section{Part B: Parameter Exploration}
+We explored how two crucial decoding parameters—the number of search beams (\texttt{num\_beams}) and the length penalty (\texttt{length\_penalty})—affect the outputs of Article 1.
+
+\subsection{Beam Search (\texttt{num\_beams} Exploration)}
+While keeping \texttt{length\_penalty} constant at 0.6, we tested beam widths of 1, 4, and 8 (Table~\ref{tab:beam_exploration}).
+
+\begin{table}[H]
+    \centering
+    \caption{Impact of Beam Width on Summarisation}
+    \label{tab:beam_exploration}
+    \vspace{0.2cm}
+    \begin{tabular}{cp{11cm}c}
+        \toprule
+        \textbf{Beams} & \textbf{Generated Pegasus Summary} & \textbf{Length (Words)} \\
+        \midrule
+        \textbf{1} & The rise of agentic AI is transforming the way we work, but how do we ensure that these systems remain safe and effective? & 23 \\
+        \textbf{4} & In our series of letters from African journalists, film-maker, and columnist Ahmed Rashid looks at the future of work. & 19 \\
+        \textbf{8} & In our series of letters from African journalists, film-maker, and columnist Ahmed Rashid looks at the rise of agentic AI. & 20 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\noindent \textbf{Insight:} Greedy search (\texttt{num\_beams = 1}) successfully **avoided the boilerplate hallucination**, producing a highly accurate summary. Beam search maximizes global sequence joint probability, which can lead it to slide into high-frequency pre-training sequences (boilerplate templates) that have high overall probability. Greedy search, by picking the local best token at each step, remained grounded in the input. Increasing the width from 4 to 8 slightly adjusted the final clause but retained the hallucination.
+
+\subsection{Length Penalty (\texttt{length\_penalty} Exploration)}
+While keeping \texttt{num\_beams} constant at 4, we swept the penalty parameter across 0.8, 1.0, and 2.0 (Table~\ref{tab:penalty_exploration}).
+
+\begin{table}[H]
+    \centering
+    \caption{Impact of Length Penalty on Summarisation}
+    \label{tab:penalty_exploration}
+    \vspace{0.2cm}
+    \begin{tabular}{cp{11cm}c}
+        \toprule
+        \textbf{Penalty} & \textbf{Generated Pegasus Summary} & \textbf{Length (Words)} \\
+        \midrule
+        \textbf{0.8} & In our series of letters from African journalists, film-maker, and columnist Ahmed Rashid looks at the future of work. & 19 \\
+        \textbf{1.0} & In our series of letters from African journalists, film-maker, and columnist Ahmed Rashid looks at some of the key issues surrounding the rise of agentic AI. & 26 \\
+        \textbf{2.0} & In our series of letters from African journalists, film-maker, and columnist Ahmed Rashid looks at some of the key issues surrounding the rise of agentic AI, including safety concerns, the ethical implications of delegating decision-making power to algorithms, and how technology giants are racing to build these systems. & 48 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\noindent \textbf{Insight:} The length penalty parameter controls the length of generated outputs. A positive value penalizes shorter sequences, forcing the model to generate longer sentences. As we increased the penalty to 2.0, the summary expanded to 48 words, incorporating additional clauses regarding safety, ethics, and technology giants. A lower penalty (0.8) favored highly concise sentences.
+
+\section{Part C: Evaluation using ROUGE Scores}
+We evaluated the \texttt{google/pegasus-xsum} summaries against manually written reference summaries. 
+
+\subsection{Reference Human Summaries}
+\begin{itemize}
+    \item \textbf{Reference 1:} \textit{AI agents are autonomous systems using large language models to perform complex, multi-step workflows. While they promise to revolutionize workplace productivity, they also present safety, ethical, and displacement challenges.}
+    \item \textbf{Reference 2:} \textit{NASA's Artemis program aims to establish a sustainable human presence on the Moon and prepare for future missions to Mars using components like the Space Launch System, Orion spacecraft, and SpaceX Starship.}
+    \item \textbf{Reference 3:} \textit{Plummeting costs are driving a global expansion of solar energy. To manage the intermittent nature of solar power, grid operators are investing in battery storage, transmission upgrades, and smart grids.}
+\end{itemize}
+
+\subsection{ROUGE Score Metrics}
+Precision (P), Recall (R), and F1-score (F) were calculated using the \texttt{rouge-score} library (Table~\ref{tab:rouge_scores}).
+
+\begin{table}[H]
+    \centering
+    \caption{Pegasus ROUGE Score Metrics}
+    \label{tab:rouge_scores}
+    \vspace{0.2cm}
+    \begin{tabular}{lccc}
+        \toprule
+        \textbf{Article} & \textbf{ROUGE-1 (P / R / F1)} & \textbf{ROUGE-2 (P / R / F1)} & \textbf{ROUGE-L (P / R / F1)} \\
+        \midrule
+        \textbf{Article 1} & 0.050 / 0.033 / 0.040 & 0.000 / 0.000 / 0.000 & 0.050 / 0.033 / 0.040 \\
+        \textbf{Article 2} & 0.281 / 0.273 / 0.277 & 0.032 / 0.031 / 0.032 & 0.188 / 0.182 / 0.185 \\
+        \textbf{Article 3} & 0.417 / 0.167 / 0.238 & 0.091 / 0.034 / 0.050 & 0.417 / 0.167 / 0.238 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\noindent \textbf{Analysis:} Article 1's ROUGE scores are extremely low (F1 = 0.04) because the generated summary contains the hallucinated BBC template, resulting in nearly zero overlap with the reference text. For Article 3, the ROUGE-1 precision is high (0.417) because the generated text is short (12 words) but accurately matches the reference keywords.
+
+\section{Part D: Comparative Analysis (Extractive vs. Abstractive)}
+We implemented an extractive summarisation baseline using the LexRank algorithm (from the \texttt{sumy} library) to extract 2 sentences from each article. We calculated the ROUGE metrics and compared them with the abstractive Pegasus summaries (Table~\ref{tab:comparison}).
+
+\begin{table}[H]
+    \centering
+    \caption{ROUGE F1-Score Comparison: Abstractive vs. Extractive}
+    \label{tab:comparison}
+    \vspace{0.2cm}
+    \begin{tabular}{lcc}
+        \toprule
+        \textbf{Article} & \textbf{Abstractive F1 (ROUGE-1 / 2 / L)} & \textbf{Extractive F1 (ROUGE-1 / 2 / L)} \\
+        \midrule
+        \textbf{Article 1} & 0.040 / 0.000 / 0.040 & \textbf{0.345} / \textbf{0.214} / \textbf{0.276} \\
+        \textbf{Article 2} & 0.277 / 0.032 / 0.185 & \textbf{0.434} / \textbf{0.198} / \textbf{0.265} \\
+        \textbf{Article 3} & 0.238 / 0.050 / 0.238 & \textbf{0.289} / \textbf{0.099} / \textbf{0.193} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Reflections}
+\begin{enumerate}
+    \item \textbf{Differences observed:} Extractive summaries copy entire sentences directly from the source text. They are longer, maintain strict grammatical coherence, and preserve the original vocabulary. Abstractive summaries are much shorter and attempt to synthesize and paraphrase the text into single-sentence headlines.
+    \item \textbf{Hallucinations:} Abstractive models are prone to pre-training-driven hallucinations (e.g., Article 1's BBC journalist hallucination). Extractive summaries are completely immune to this, as they are strictly bounded by the input text.
+    \item \textbf{Use-case Scenarios:}
+    \begin{itemize}
+        \item \textbf{Prefer Extractive} for domains where factual accuracy is paramount (e.g., legal contracts, medical reports, financial records) and when low latency/compute resource usage is desired.
+        \item \textbf{Prefer Abstractive} for generating highly condensed overview text (e.g., news headlines, podcast highlights, conversational transcripts summaries).
+    \end{itemize}
+\end{enumerate}
+
+\section{Part E: Domain Checkpoint Comparison}
+We compared \texttt{google/pegasus-xsum} (trained on news articles) and \texttt{google/pegasus-pubmed} (trained on medical/scientific abstracts) on a scientific abstract about the AlphaFold protein folding framework.
+
+\subsection{Generated Summaries}
+\begin{itemize}
+    \item \textbf{Pegasus-XSum Summary:}
+    \begin{quote}
+        \textit{``We present a novel deep learning framework, AlphaFold, that predicts protein structures with atomic accuracy.''}
+    \end{quote}
+    \item \textbf{Pegasus-PubMed Summary:}
+    \begin{quote}
+        \textit{``protein folding is a fundamental biological process . <n> however , the mechanism of protein folding remains one of the fundamental challenges in molecular biology . in this perspective <n> , we propose a novel approach to protein folding based on a neural - based network , which integrates evolutionary information''}
+    \end{quote}
+\end{itemize}
+
+\subsection{Analysis}
+\begin{itemize}
+    \item \textbf{Pegasus-XSum} generated a very short, high-level, single-sentence summary focusing on the main punchline (AlphaFold's accuracy), consistent with its XSum training.
+    \item \textbf{Pegasus-PubMed} generated a highly technical, multi-sentence summary that highlights the problem context and specific scientific methodology (neural network integration of evolutionary information). It includes the specific \texttt{<n>} sentence separator tokens native to the PubMed dataset.
+    \item \textbf{Domain Coherence:} For academic or technical reports, \texttt{pegasus-pubmed} is far more appropriate as it retains critical scientific context. \texttt{pegasus-xsum} is better suited for a general public announcement.
+\end{itemize}
+
+\section{Conclusion}
+This assignment highlighted the trade-offs in building summarisation pipelines. While Pegasus generates natural-sounding abstractive text, it is vulnerable to domain shift and hallucinations. Extractive methods (LexRank) remain a strong, factually reliable baseline. A hybrid workflow—using extractive filtering followed by abstractive rewriting—represents the most promising pathway for the SoC EduSense learning assistant.
+
+\end{document}
